@@ -198,9 +198,9 @@ function onFrame(f,r,now){rmsH.push([now,r]);while(rmsH.length&&now-rmsH[0][0]>2
   if(s.live!=='off'){s.live='off';paint(s)}}
 /* ---- audio ---- */
 let ac,an,src,raf,buf,mode='',media,wl;
-function loop(){an.getFloatTimeDomainData(buf);const {f,r}=yin(buf,ac.sampleRate);onFrame(f,r,performance.now());raf=requestAnimationFrame(loop)}
+let fc=0;function loop(){if((fc++&1)===0){an.getFloatTimeDomainData(buf);const {f,r}=yin(buf,ac.sampleRate);onFrame(f,r,performance.now())}raf=requestAnimationFrame(loop)}
 function stopAll(){cancelAnimationFrame(raf);try{wl&&wl.release();wl=null}catch(e){}if(media)media.getTracks().forEach(t=>t.stop());media=null;if(src)try{src.stop?.();src.disconnect()}catch(e){}src=null;mode='';$('mic').classList.remove('on');$('mic').textContent='🎤 부르기';showMe(null)}
-function setup(){ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(!an){an=ac.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize)}hist=[];matchStart=0}
+function setup(){ac=ac||(()=>{const C=window.AudioContext||window.webkitAudioContext;try{return new C({latencyHint:'playback'})}catch(e){return new C()}})();if(!an){an=ac.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize)}hist=[];matchStart=0}
 $('mic').onclick=async()=>{if(mode==='mic'){stopAll();return}stopAll();setup();await ac.resume();
   const where=location.protocol.replace(':','');const inApp=/KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\/|; wv\)|Claude/i.test(navigator.userAgent);
   if(window.self!==window.top){msg('Claude 화면 안에서는 실시간 마이크가 막혀 있어요. 받은 HTML을 크롬·사파리에서 열거나 ‘📁 녹음’을 써 주세요.');return}
@@ -211,7 +211,7 @@ $('mic').onclick=async()=>{if(mode==='mic'){stopAll();return}stopAll();setup();a
     msg(n==='NotAllowedError'||n==='SecurityError'?(where!=='https'&&where!=='http'||inApp?`이 화면은 휴대폰이 아니라 열어 준 앱(파일 보기·카톡·Claude 앱 등)이 마이크를 막고 있어요 [${n}, ${where}]. 크롬(안드로이드)·사파리(아이폰)에서 https 주소로 열어야 해요. 지금은 ‘📁 녹음’으로 쓸 수 있어요.`:`브라우저가 이 사이트의 마이크를 막고 있어요 [${n}]. 주소창 왼쪽 아이콘 → 권한 → 마이크 “허용” 후 새로고침해 주세요. 휴대폰 설정의 앱 권한(크롬/사파리 → 마이크)도 확인해 주세요.`):
         n==='NotFoundError'?'마이크 장치를 찾지 못했어요. 이어폰 마이크를 다시 꽂거나 빼 보세요.':
         n==='NotReadableError'?'다른 앱(통화·녹음·음성비서)이 마이크를 쓰고 있어요. 그 앱을 끄고 다시 눌러 주세요.':`마이크를 켜지 못했어요 [${n}: ${e.message||''}]`);return}
-  msg('');src=ac.createMediaStreamSource(media);src.connect(an);mode='mic';try{navigator.wakeLock?.request('screen').then(w=>wl=w).catch(()=>{})}catch(e){}$('mic').classList.add('on');$('mic').textContent='🎤 마이크 끄기';loop()};
+  msg('');try{const BT=/bluetooth|headset|hands-?free|airpods|buds|hfp|\bbt\b/i,tr=media.getAudioTracks()[0];if(tr&&BT.test(tr.label)){const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput'&&d.label&&!BT.test(d.label)&&d.deviceId!=='default'&&d.deviceId!=='communications');if(ds.length){media.getTracks().forEach(x=>x.stop());media=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:ds[0].deviceId},echoCancellation:false,noiseSuppression:false,autoGainControl:false}});msg('블루투스 이어폰 마이크 대신 휴대폰 마이크로 들어요. 이어폰 소리가 깨지지 않게 하려는 거예요.')}}}catch(e){}src=ac.createMediaStreamSource(media);src.connect(an);mode='mic';try{navigator.wakeLock?.request('screen').then(w=>wl=w).catch(()=>{})}catch(e){}$('mic').classList.add('on');$('mic').textContent='🎤 마이크 끄기';loop()};
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;stopAll();stopPlay();setup();await ac.resume();
   try{const ab=await ac.decodeAudioData(await f.arrayBuffer());src=ac.createBufferSource();src.buffer=ab;src.connect(an);an.connect(ac.destination);
     src.onended=()=>{an.disconnect();stopAll();msg('분석 끝. 맞힌 음 '+S.filter(s=>s.st==='hit').length+'/'+S.filter(s=>s.st).length)};src.start();mode='file';msg('녹음을 재생하며 분석 중이에요.');loop()}
@@ -219,12 +219,14 @@ $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;stopAll();st
   e.target.value=''};
 /* ---- melody playback ---- */
 let playing=false,timer,osc=[];
-function stopPlay(){playing=false;clearTimeout(timer);osc.forEach(o=>{try{o.stop()}catch(e){}});osc=[];if(typeof osc_!=='undefined'){osc_.forEach(o=>{try{o.stop()}catch(e){}});osc_=[]}$('play').classList.remove('on');$('play').textContent='▶ 듣기';$('pp').textContent='▶'}
+function stopPlay(){playing=false;clearTimeout(timer);osc=[];if(MB&&ac){const n=ac.currentTime;MB.gain.cancelScheduledValues(n);MB.gain.setTargetAtTime(0,n,0.012)}if(typeof osc_!=='undefined'){const ls=osc_;osc_=[];const n=ac?ac.currentTime:0;ls.forEach(o=>{try{o.stop(n+0.08)}catch(e){}})}$('play').classList.remove('on');$('play').textContent='▶ 듣기';$('pp').textContent='▶'}
 const INST={synth:'전자음',piano:'피아노',organ:'오르간',strings:'현악기',flute:'플루트',choir:'합창(아~)'};
 let inst=store.get('inst')||'piano';if(!INST[inst])inst='piano';
 const WAVES={};
 function wave(kind){if(WAVES[kind])return WAVES[kind];const H={piano:[0,1,.55,.32,.2,.14,.08,.06,.04],organ:[0,1,.8,.6,.45,0,.35,0,.3]}[kind];const re=new Float32Array(H.length),im=new Float32Array(H);return WAVES[kind]=ac.createPeriodicWave(re,im)}
-function voice(m,st,du,v){const f=440*2**((m-69)/12),out=ac.createGain(),end=st+du;out.connect(ac.destination);const nodes=[];
+let MB=null;
+function bus(){if(!MB){MB=ac.createGain();MB.gain.value=0.8;const c=ac.createDynamicsCompressor();c.threshold.value=-14;c.knee.value=8;c.ratio.value=12;c.attack.value=0.003;c.release.value=0.15;MB.connect(c);c.connect(ac.destination)}return MB}
+function voice(m,st,du,v){const f=440*2**((m-69)/12),out=ac.createGain(),end=st+du;out.connect(bus());const nodes=[];
   const osc=(type)=>{const o=ac.createOscillator();if(type==='piano'||type==='organ')o.setPeriodicWave(wave(type));else o.type=type;o.frequency.value=f;nodes.push(o);return o};
   const vib=(o,depth,delay)=>{const l=ac.createOscillator(),g=ac.createGain();l.frequency.value=5.2;g.gain.setValueAtTime(0,st);g.gain.linearRampToValueAtTime(depth*f,st+delay);l.connect(g);g.connect(o.frequency);nodes.push(l)};
   const env=(a,peak,sus,rel)=>{out.gain.setValueAtTime(0,st);out.gain.linearRampToValueAtTime(peak,st+a);out.gain.setValueAtTime(sus,Math.max(st+a,end-0.001));out.gain.linearRampToValueAtTime(0,end+rel);return end+rel};
@@ -237,9 +239,9 @@ function voice(m,st,du,v){const f=440*2**((m-69)/12),out=ac.createGain(),end=st+
   else if(inst==='choir'){const mix=ac.createGain();for(const dt of[-9,0,9]){const o=osc('sawtooth');o.detune.value=dt;vib(o,0.007,0.3);o.connect(mix)}
     for(const [fq,q,g] of[[800,6,1],[1150,7,.6],[2900,9,.25]]){const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=fq;bp.Q.value=q;const gg=ac.createGain();gg.gain.value=g;mix.connect(bp);bp.connect(gg);gg.connect(out)}stop=env(0.1,v*1.7,v*1.55,0.15)}
   else{const o=osc('triangle');o.connect(out);stop=env(0.02,v,v,0.06)}
-  nodes.forEach(n=>{n.start(st);n.stop(stop+0.05)});osc_.push(...nodes)}
+  nodes.forEach(n=>{n.start(st);n.stop(stop+0.05)});nodes[0].onended=()=>{nodes.forEach(n=>{try{n.disconnect()}catch(e){}});try{out.disconnect()}catch(e){};nodes.forEach(n=>n._done=1)};osc_.push(...nodes);if(osc_.length>600)osc_=osc_.filter(n=>!n._done)}
 let osc_=[];
-function startPlay(){stopPlay();if(!S.length)return;playing=true;$('play').classList.add('on');$('play').textContent='■ 듣기 멈춤';$('pp').textContent='⏸';
+function startPlay(){stopPlay();if(!S.length)return;{const b=bus(),n=ac.currentTime;b.gain.cancelScheduledValues(n);b.gain.setValueAtTime(0,n);b.gain.linearRampToValueAtTime(0.8,n+0.1)}playing=true;$('play').classList.add('on');$('play').textContent='■ 듣기 멈춤';$('pp').textContent='⏸';
   const spb=60/tempo,t0=ac.currentTime+0.25,base=S[cur].t;S.forEach(s=>s._m=false);
   const others=[...co].filter(c=>c!==part),n=others.length+(mineOn?1:0)||1,vol=Math.min(0.22,0.42/n);
   const Q=[];
@@ -254,7 +256,11 @@ function startPlay(){stopPlay();if(!S.length)return;playing=true;$('play').class
 $('play').onclick=async()=>{if(playing){stopPlay();return}setup();await ac.resume();startPlay()};
 $('inst').innerHTML=Object.entries(INST).map(([k,v])=>`<option value='${k}'>${v}</option>`).join('');$('inst').value=inst;
 $('inst').onchange=e=>{inst=e.target.value;store.set('inst',inst);if(playing)startPlay();else{setup();ac.resume().then(()=>voice(S[cur].m,ac.currentTime+0.02,0.6,0.2))}};
-window.__rt=async k=>{const keep=ac,ki=inst;ac=new OfflineAudioContext(1,44100*1.5,44100);inst=k;voice(57,0.05,1.0,0.2);const b=await ac.startRendering();ac=keep;inst=ki;const d=b.getChannelData(0);let mx=0,e=0;for(const x of d){mx=Math.max(mx,Math.abs(x));e+=x*x}return [mx.toFixed(3),Math.sqrt(e/d.length).toFixed(4)]};
+window.__mix=async(k,raw)=>{const keep=ac,ki=inst,km=MB;MB=null;const spb=60/110,b0=140,b1=172;ac=new OfflineAudioContext(1,44100*((b1-b0)*spb+1),44100);inst=k;const vol=Math.min(0.22,0.42/4);
+  if(raw){MB=ac.createGain();MB.connect(ac.destination)}
+  for(const q of 'CSAM')for(const e of D.parts[q]){if(e.t<b0||e.t>=b1)continue;voice(e.m,(e.t-b0)*spb,e.b*spb,vol)}
+  const buf=await ac.startRendering();ac=keep;inst=ki;MB=km;const d=buf.getChannelData(0);let mx=0,c=0;for(const x of d){const a=Math.abs(x);if(a>mx)mx=a;if(a>=0.999)c++}return [mx.toFixed(3),c]};
+window.__rt=async k=>{const keep=ac,ki=inst,km=MB;MB=null;ac=new OfflineAudioContext(1,44100*1.5,44100);inst=k;voice(57,0.05,1.0,0.2);const b=await ac.startRendering();ac=keep;inst=ki;MB=km;const d=b.getChannelData(0);let mx=0,e=0;for(const x of d){mx=Math.max(mx,Math.abs(x));e+=x*x}return [mx.toFixed(3),Math.sqrt(e/d.length).toFixed(4)]};
 loadPart(['C','S','A','M'].includes(part)?part:'M');
 if(window.self!==window.top)msg('Claude 화면 안에서는 실시간 마이크가 막혀 있어요. 받은 HTML을 브라우저에서 열거나, ‘📁 녹음’으로 녹음 파일을 분석할 수 있어요.');
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
