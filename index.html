@@ -29,6 +29,7 @@ button:focus-visible,.btn:focus-within{outline:3px solid var(--tgt);outline-offs
 .seg{display:inline-flex;border:1px solid light-dark(#c3cbd8,#33415e);border-radius:10px;overflow:hidden}
 .seg button{border:0;border-radius:0;min-width:58px;justify-content:center}
 .seg button+button{border-left:1px solid light-dark(#c3cbd8,#33415e)}
+select{font:600 15px inherit;font-family:inherit;min-height:38px;border-radius:10px;border:1px solid light-dark(#c3cbd8,#33415e);background:light-dark(#fff,#1a2436);color:var(--ink);padding:0 8px}
 label.chk{font-size:14px;display:inline-flex;gap:5px;align-items:center;min-height:38px;color:var(--mute)}
 input[type=range]{width:110px}
 #msg{display:none;margin:6px 0 0;padding:9px 12px;border-radius:10px;background:light-dark(#fff3e8,#3a2614);color:light-dark(#7a3a00,#ffd2ad);font-size:14px}
@@ -76,6 +77,7 @@ main{padding:10px 0 150px}
     <button id="play">▶ 듣기</button>
     <label class="btn" id="fileBtn">📁 녹음<input id="file" type="file" accept="audio/*" hidden></label>
     <label class="chk">빠르기 <input id="tempo" type="range" min="40" max="110" value="76"> <span id="tv">76</span></label>
+    <label class="chk">악기 <select id="inst" aria-label="악기"></select></label>
     <label class="chk"><input id="oct" type="checkbox" checked> 옥타브 무시</label>
     <button id="zo" aria-label="악보 작게">－</button><button id="zi" aria-label="악보 크게">＋</button>
   </div>
@@ -217,19 +219,42 @@ $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;stopAll();st
   e.target.value=''};
 /* ---- melody playback ---- */
 let playing=false,timer,osc=[];
-function stopPlay(){playing=false;clearTimeout(timer);osc.forEach(o=>{try{o.stop()}catch(e){}});osc=[];$('play').classList.remove('on');$('play').textContent='▶ 듣기';$('pp').textContent='▶'}
+function stopPlay(){playing=false;clearTimeout(timer);osc.forEach(o=>{try{o.stop()}catch(e){}});osc=[];if(typeof osc_!=='undefined'){osc_.forEach(o=>{try{o.stop()}catch(e){}});osc_=[]}$('play').classList.remove('on');$('play').textContent='▶ 듣기';$('pp').textContent='▶'}
+const INST={synth:'전자음',piano:'피아노',organ:'오르간',strings:'현악기',flute:'플루트',choir:'합창(아~)'};
+let inst=store.get('inst')||'piano';if(!INST[inst])inst='piano';
+const WAVES={};
+function wave(kind){if(WAVES[kind])return WAVES[kind];const H={piano:[0,1,.55,.32,.2,.14,.08,.06,.04],organ:[0,1,.8,.6,.45,0,.35,0,.3]}[kind];const re=new Float32Array(H.length),im=new Float32Array(H);return WAVES[kind]=ac.createPeriodicWave(re,im)}
+function voice(m,st,du,v){const f=440*2**((m-69)/12),out=ac.createGain(),end=st+du;out.connect(ac.destination);const nodes=[];
+  const osc=(type)=>{const o=ac.createOscillator();if(type==='piano'||type==='organ')o.setPeriodicWave(wave(type));else o.type=type;o.frequency.value=f;nodes.push(o);return o};
+  const vib=(o,depth,delay)=>{const l=ac.createOscillator(),g=ac.createGain();l.frequency.value=5.2;g.gain.setValueAtTime(0,st);g.gain.linearRampToValueAtTime(depth*f,st+delay);l.connect(g);g.connect(o.frequency);nodes.push(l)};
+  const env=(a,peak,sus,rel)=>{out.gain.setValueAtTime(0,st);out.gain.linearRampToValueAtTime(peak,st+a);out.gain.setValueAtTime(sus,Math.max(st+a,end-0.001));out.gain.linearRampToValueAtTime(0,end+rel);return end+rel};
+  let stop;
+  if(inst==='piano'){const o=osc('piano'),o2=osc('piano');o2.detune.value=4;const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.setValueAtTime(Math.min(9000,f*14),st);lp.frequency.exponentialRampToValueAtTime(Math.max(600,f*3),st+1.2);o.connect(lp);o2.connect(lp);lp.connect(out);
+    const dec=Math.max(0.6,2.4-(m-48)*0.03);out.gain.setValueAtTime(0,st);out.gain.linearRampToValueAtTime(v*0.85,st+0.006);out.gain.setTargetAtTime(0,st+0.01,dec/3);out.gain.setTargetAtTime(0,end,0.05);stop=end+0.4}
+  else if(inst==='organ'){const o=osc('organ');o.connect(out);stop=env(0.03,v*0.9,v*0.9,0.06)}
+  else if(inst==='strings'){const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=Math.min(4000,f*6);for(const dt of[-7,0,7]){const o=osc('sawtooth');o.detune.value=dt;vib(o,0.006,0.35);o.connect(lp)}lp.connect(out);stop=env(0.12,v*0.55,v*0.5,0.18)}
+  else if(inst==='flute'){const o=osc('sine'),o2=osc('sine');o2.frequency.value=f*2;const g2=ac.createGain();g2.gain.value=0.12;o2.connect(g2);g2.connect(out);vib(o,0.005,0.25);o.connect(out);stop=env(0.07,v*1.1,v,0.08)}
+  else if(inst==='choir'){const mix=ac.createGain();for(const dt of[-9,0,9]){const o=osc('sawtooth');o.detune.value=dt;vib(o,0.007,0.3);o.connect(mix)}
+    for(const [fq,q,g] of[[800,6,1],[1150,7,.6],[2900,9,.25]]){const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=fq;bp.Q.value=q;const gg=ac.createGain();gg.gain.value=g;mix.connect(bp);bp.connect(gg);gg.connect(out)}stop=env(0.1,v*1.7,v*1.55,0.15)}
+  else{const o=osc('triangle');o.connect(out);stop=env(0.02,v,v,0.06)}
+  nodes.forEach(n=>{n.start(st);n.stop(stop+0.05)});osc_.push(...nodes)}
+let osc_=[];
 function startPlay(){stopPlay();if(!S.length)return;playing=true;$('play').classList.add('on');$('play').textContent='■ 듣기 멈춤';$('pp').textContent='⏸';
   const spb=60/tempo,t0=ac.currentTime+0.25,base=S[cur].t;S.forEach(s=>s._m=false);
   const others=[...co].filter(c=>c!==part),n=others.length+(mineOn?1:0)||1,vol=Math.min(0.22,0.42/n);
-  const note=(m,st,du,type,v)=>{const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=440*2**((m-69)/12);
-    g.gain.setValueAtTime(0,st);g.gain.linearRampToValueAtTime(v,st+0.02);g.gain.setValueAtTime(v,st+Math.max(0.03,du-0.06));g.gain.linearRampToValueAtTime(0,st+du);o.connect(g);g.connect(ac.destination);o.start(st);o.stop(st+du+0.02);osc.push(o)};
-  if(mineOn)S.slice(cur).forEach(s=>note(s.m,t0+(s.t-base)*spb,s.b*spb,'triangle',vol*1.15));
-  const TY={C:'sine',S:'triangle',A:'sine',M:'triangle'};
-  for(const q of others)for(const e of D.parts[q]){if(e.t+e.b<=base)continue;const ts=Math.max(e.t,base);note(e.m,t0+(ts-base)*spb,(e.t+e.b-ts)*spb,TY[q],vol*0.85)}
-  const tick=()=>{if(!playing)return;const beat=(ac.currentTime-t0)/spb+base;let j=cur;while(j+1<S.length&&S[j+1].t<=beat)j++;if(j!==cur){if(mode)for(let q=cur;q<j;q++)pass(q,!!S[q]._m);setCur(j)}
-    if(beat>endBeat){stopPlay();return}timer=setTimeout(tick,40)};
-  const endBeat=Math.max(S[S.length-1].t+S[S.length-1].b,...others.map(q=>{const a=D.parts[q];return a[a.length-1].t+a[a.length-1].b}));tick()}
+  const Q=[];
+  if(mineOn)S.slice(cur).forEach(s=>Q.push([s.t,s.b,s.m,vol*1.15]));
+  for(const q of others)for(const e of D.parts[q]){if(e.t+e.b<=base)continue;const ts=Math.max(e.t,base);Q.push([ts,e.t+e.b-ts,e.m,vol*0.85])}
+  Q.sort((a,b)=>a[0]-b[0]);let qi=0;
+  const endBeat=Math.max(S[S.length-1].t+S[S.length-1].b,...others.map(q=>{const a=D.parts[q];return a[a.length-1].t+a[a.length-1].b}));
+  const tick=()=>{if(!playing)return;const now=ac.currentTime,beat=(now-t0)/spb+base;
+    while(qi<Q.length&&t0+(Q[qi][0]-base)*spb<now+1.2){const [tb,b,m,v]=Q[qi++];voice(m,Math.max(now,t0+(tb-base)*spb),b*spb,v)}
+    let j=cur;while(j+1<S.length&&S[j+1].t<=beat)j++;if(j!==cur){if(mode)for(let q=cur;q<j;q++)pass(q,!!S[q]._m);setCur(j)}
+    if(beat>endBeat){stopPlay();return}timer=setTimeout(tick,40)};tick()}
 $('play').onclick=async()=>{if(playing){stopPlay();return}setup();await ac.resume();startPlay()};
+$('inst').innerHTML=Object.entries(INST).map(([k,v])=>`<option value='${k}'>${v}</option>`).join('');$('inst').value=inst;
+$('inst').onchange=e=>{inst=e.target.value;store.set('inst',inst);if(playing)startPlay();else{setup();ac.resume().then(()=>voice(S[cur].m,ac.currentTime+0.02,0.6,0.2))}};
+window.__rt=async k=>{const keep=ac,ki=inst;ac=new OfflineAudioContext(1,44100*1.5,44100);inst=k;voice(57,0.05,1.0,0.2);const b=await ac.startRendering();ac=keep;inst=ki;const d=b.getChannelData(0);let mx=0,e=0;for(const x of d){mx=Math.max(mx,Math.abs(x));e+=x*x}return [mx.toFixed(3),Math.sqrt(e/d.length).toFixed(4)]};
 loadPart(['C','S','A','M'].includes(part)?part:'M');
 if(window.self!==window.top)msg('Claude 화면 안에서는 실시간 마이크가 막혀 있어요. 받은 HTML을 브라우저에서 열거나, ‘📁 녹음’으로 녹음 파일을 분석할 수 있어요.');
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
