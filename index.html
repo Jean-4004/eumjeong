@@ -34,7 +34,8 @@ label.chk{font-size:14px;display:inline-flex;gap:5px;align-items:center;min-heig
 input[type=range]{width:110px}
 #msg{display:none;margin:6px 0 0;padding:9px 12px;border-radius:10px;background:light-dark(#fff3e8,#3a2614);color:light-dark(#7a3a00,#ffd2ad);font-size:14px}
 main{padding:10px 0 150px}
-#score{overflow-x:auto;padding:0 6px}
+#score{overflow-x:auto;padding:0 6px;touch-action:pan-x pan-y}
+.zoomctl{display:inline-flex;gap:4px}#zf{min-width:74px;justify-content:center;font-variant-numeric:tabular-nums}
 #pages{width:100%;margin:auto}
 .page{position:relative;width:100%;aspect-ratio:2480/3508;margin:0 0 10px;background:#fff;border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,.12);overflow:hidden}
 .base,.strip{position:absolute;background-repeat:no-repeat}
@@ -79,7 +80,7 @@ main{padding:10px 0 150px}
     <label class="chk">빠르기 <input id="tempo" type="range" min="40" max="110" value="76"> <span id="tv">76</span></label>
     <label class="chk">악기 <select id="inst" aria-label="악기"></select></label>
     <label class="chk"><input id="oct" type="checkbox" checked> 옥타브 무시</label>
-    <button id="zo" aria-label="악보 작게">－</button><button id="zi" aria-label="악보 크게">＋</button>
+    <span class="zoomctl"><button id="zo" aria-label="악보 작게">－</button><button id="zf" aria-label="화면에 맞추기" title="화면 폭에 맞추기">↔ <span id="zl">100%</span></button><button id="zi" aria-label="악보 크게">＋</button></span>
   </div>
   <div id="msg"></div>
 </header>
@@ -106,11 +107,18 @@ const msg=t=>{const m=$('msg');m.textContent=t;m.style.display=t?'block':'none'}
 const PG=[];
 for(let p=1;p<=7;p++){const d=document.createElement('div');d.className='page';d.innerHTML=`<div class="base pg${p}"></div><div class="strips"></div><svg viewBox="0 0 ${W} ${HH}"></svg>`;$('pages').appendChild(d);PG[p]={el:d,svg:d.querySelector('svg'),strips:d.querySelector('.strips')}}
 let co=new Set((store.get('co')||'').split('').filter(c=>'CSAM'.includes(c))),mineOn=store.get('mine')!=='0';
-let part=store.get('part')||'M',S=[],cur=0,tempo=76,ign=true,zoom=innerWidth<700?220:100;
-function applyZoom(){$('pages').style.width=zoom+'%'}
+let part=store.get('part')||'M',S=[],cur=0,tempo=76,ign=true,zoom=+(store.get('zoom')||(innerWidth<700?220:100));
+function applyZoom(){zoom=Math.round(Math.max(50,Math.min(400,zoom)));$('pages').style.width=zoom+'%';$('zl').textContent=zoom+'%';store.set('zoom',zoom)}
+function zoomAt(nz,cx,cy){const sc=$('score'),r=$('pages').getBoundingClientRect(),fx=(cx-r.left)/r.width,fy=(cy-r.top)/r.height;zoom=nz;applyZoom();const r2=$('pages').getBoundingClientRect();sc.scrollLeft+=r2.left+fx*r2.width-cx;window.scrollBy(0,r2.top+fy*r2.height-cy)}
 applyZoom();
-$('zi').onclick=()=>{zoom=Math.min(320,zoom+30);applyZoom();setCur(cur)};
-$('zo').onclick=()=>{zoom=Math.max(100,zoom-30);applyZoom();setCur(cur)};
+$('zi').onclick=()=>{zoom=zoom*1.2;applyZoom();setCur(cur)};
+$('zf').onclick=()=>{zoom=100;applyZoom();setCur(cur)};
+{const sc=$('score');let p0=null;const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY),mid=t=>[(t[0].clientX+t[1].clientX)/2,(t[0].clientY+t[1].clientY)/2];
+ sc.addEventListener('touchstart',e=>{if(e.touches.length===2){p0={d:dist(e.touches),z:zoom}}},{passive:true});
+ sc.addEventListener('touchmove',e=>{if(p0&&e.touches.length===2){e.preventDefault();const [cx,cy]=mid(e.touches);zoomAt(p0.z*dist(e.touches)/p0.d,cx,cy)}},{passive:false});
+ sc.addEventListener('touchend',e=>{if(e.touches.length<2)p0=null});
+ sc.addEventListener('wheel',e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();zoomAt(zoom*Math.exp(-e.deltaY*0.0025),e.clientX,e.clientY)}},{passive:false})}
+$('zo').onclick=()=>{zoom=zoom/1.2;applyZoom();setCur(cur)};
 const ME=document.createElementNS(NS,'g');
 function loadPart(p){
   window._wasPlaying=playing;part=p;store.set('part',p);stopPlay();

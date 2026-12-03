@@ -39,7 +39,9 @@ input[type=range]{width:110px}
 #empty h2{font-size:20px;margin:0 0 8px}
 #empty ol{padding-left:20px;margin:8px 0}
 main{padding:10px 0 160px}
-#score{overflow-x:auto;padding:0 6px}
+#score{overflow-x:auto;padding:0 6px;touch-action:pan-x pan-y}
+#osmd{transform-origin:0 0}
+.zoomctl{display:inline-flex;gap:4px}#zf{min-width:74px;justify-content:center;font-variant-numeric:tabular-nums}
 #osmd{background:#fff;border-radius:8px;min-height:40px;margin:auto}
 #osmd svg .hd-t path,#osmd svg .hd-t{fill:#2f6bff!important;stroke:#2f6bff!important}
 #osmd svg .hd-ok path,#osmd svg .hd-ok{fill:#14a05a!important;stroke:#14a05a!important}
@@ -80,7 +82,7 @@ main{padding:10px 0 160px}
     <label class="chk">빠르기 <input id="tempo" type="range" min="30" max="160" value="80"> <span id="tv">80</span></label>
     <label class="chk">악기 <select id="inst" aria-label="악기"></select></label>
     <label class="chk"><input id="oct" type="checkbox" checked> 옥타브 무시</label>
-    <button id="zo" aria-label="악보 작게">－</button><button id="zi" aria-label="악보 크게">＋</button>
+    <span class="zoomctl"><button id="zo" aria-label="악보 작게">－</button><button id="zf" aria-label="기본 크기" title="기본 크기로">↔ <span id="zl">100%</span></button><button id="zi" aria-label="악보 크게">＋</button></span>
   </div>
   <div id="msg"></div>
 </header>
@@ -139,7 +141,7 @@ $('del').onclick=async()=>{const id=$('lib').value;if(id==='demo'){msg('샘플 �
   delete mem[id];await delSong(id);$('del').textContent='🗑';$('del').dataset.arm='';await refreshLib('demo');openSong('demo')};
 $('lib').onchange=e=>openSong(e.target.value);
 /* ---------- score model ---------- */
-let osmd=null,PARTS=[],part=null,co=new Set(),mineOn=true,S=[],cur=0,tempo=80,ign=true,zoom=innerWidth<700?0.8:1.0,songId=null;
+let osmd=null,PARTS=[],part=null,co=new Set(),mineOn=true,S=[],cur=0,tempo=80,ign=true,zoom=+(store.get('pzoom')||(innerWidth<700?0.8:1.0)),songId=null;
 function ensureOSMD(){if(osmd)return osmd;osmd=new opensheetmusicdisplay.OpenSheetMusicDisplay($('osmd'),{backend:'svg',autoResize:false,drawTitle:true,drawComposer:true,drawPartNames:true,drawMeasureNumbers:true,followCursor:false});return osmd}
 const midiOf=p=>Math.round(69+12*Math.log2(p.Frequency/440));
 function buildModel(){
@@ -197,8 +199,18 @@ async function render(keep=0){const wp=playing;stopPlay();busy(true);await new P
   S.forEach(s=>s.el.forEach(el=>{el.style.cursor='pointer';el.onclick=()=>jump(s.i)}));
   const ms=S.map(s=>s.mn);$('seek').min=Math.min(...ms);$('seek').max=Math.max(...ms);
   cur=Math.max(0,Math.min(keep,S.length-1));S.forEach(paint);setCur(cur,false);busy(false);if(wp)startPlay()}
-$('zi').onclick=()=>{zoom=Math.min(2,zoom+0.15);render(cur)};
-$('zo').onclick=()=>{zoom=Math.max(0.4,zoom-0.15);render(cur)};
+function setZoom(z){zoom=Math.max(0.3,Math.min(3,z));store.set('pzoom',zoom);$('zl').textContent=Math.round(zoom*100)+'%'}
+setZoom(zoom);
+$('zi').onclick=()=>{setZoom(zoom*1.2);render(cur)};
+$('zf').onclick=()=>{setZoom(innerWidth<700?0.8:1.0);render(cur)};
+{const sc=$('score'),el=$('osmd');let g=null,wt=null;const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+ const live=(s,cx,cy)=>{if(!g){const r=el.getBoundingClientRect();g={s:1,ox:cx-r.left,oy:cy-r.top};el.style.transformOrigin=g.ox+'px '+g.oy+'px'}g.s=Math.max(0.3/zoom,Math.min(3/zoom,s));el.style.transform='scale('+g.s+')';$('zl').textContent=Math.round(zoom*g.s*100)+'%'};
+ const commit=async()=>{if(!g)return;const s=g.s;g=null;el.style.transform='';setZoom(zoom*s);await render(cur)};
+ let d0=0;sc.addEventListener('touchstart',e=>{if(e.touches.length===2)d0=dist(e.touches)},{passive:true});
+ sc.addEventListener('touchmove',e=>{if(d0&&e.touches.length===2){e.preventDefault();live(dist(e.touches)/d0,(e.touches[0].clientX+e.touches[1].clientX)/2,(e.touches[0].clientY+e.touches[1].clientY)/2)}},{passive:false});
+ sc.addEventListener('touchend',e=>{if(e.touches.length<2&&d0){d0=0;commit()}});
+ sc.addEventListener('wheel',e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();live((g?g.s:1)*Math.exp(-e.deltaY*0.0025),e.clientX,e.clientY);clearTimeout(wt);wt=setTimeout(commit,350)}},{passive:false})}
+$('zo').onclick=()=>{setZoom(zoom/1.2);render(cur)};
 /* ---------- cursor ---------- */
 const measOf=i=>S[i].mn;
 function paint(s){s.el.forEach(el=>{el.classList.remove('hd-t','hd-ok','hd-off','hd-hit','hd-miss');if(s.i===cur)el.classList.add(s.live?'hd-'+s.live:'hd-t');else if(s.st)el.classList.add('hd-'+s.st)})}
