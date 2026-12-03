@@ -40,6 +40,12 @@ main{padding:10px 0 150px}
 .base{inset:0;background-size:100% 100%;opacity:.3}
 .page svg{position:absolute;inset:0;width:100%;height:100%}
 .hd{fill:transparent;stroke:none;cursor:pointer}
+.strip.co{opacity:.62}
+.chips{display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap}
+.lbl{font-size:13px;font-weight:700;color:var(--mute);margin-right:4px;white-space:nowrap}
+.chips button{min-height:34px;padding:0 10px;font-size:14px;border-radius:999px}
+.chips button.on{background:light-dark(#dfe8ff,#24345c);color:light-dark(#1a3fae,#cfdcff);border-color:#7fa2ff}
+.chips button.mine.on{background:var(--tgt);color:#fff;border-color:var(--tgt)}
 .hd.t{fill:rgba(47,107,255,.22);stroke:#2f6bff;stroke-width:5}
 .hd.t.ok{fill:rgba(20,160,90,.45);stroke:#14a05a}.hd.t.off{fill:rgba(255,106,0,.40);stroke:#ff6a00}
 .hd.hit{fill:rgba(20,160,90,.38)}.hd.miss{fill:rgba(120,130,150,.35)}
@@ -62,8 +68,9 @@ main{padding:10px 0 150px}
 <body>
 <header>
   <div class="row" style="margin-top:0"><h1>음정 따라가기</h1>
-    <div class="seg" role="group" aria-label="파트 선택"><button data-p="C">Child</button><button data-p="S">Sop</button><button data-p="A">Alto</button><button data-p="M">Men</button></div>
+    <span class="lbl">부를 파트</span><div class="seg" role="group" aria-label="부를 파트(음표 표시)"><button data-p="C">Child</button><button data-p="S">Sop</button><button data-p="A">Alto</button><button data-p="M">Men</button></div>
   </div>
+  <div class="row"><div class="chips" role="group" aria-label="들을 파트(여러 개 선택)"><span class="lbl">들을 파트</span><button data-c="C">Child</button><button data-c="S">Sop</button><button data-c="A">Alto</button><button data-c="M">Men</button></div></div>
   <div class="row">
     <button id="mic">🎤 부르기</button>
     <button id="play">▶ 듣기</button>
@@ -96,6 +103,7 @@ const msg=t=>{const m=$('msg');m.textContent=t;m.style.display=t?'block':'none'}
 /* ---- pages ---- */
 const PG=[];
 for(let p=1;p<=7;p++){const d=document.createElement('div');d.className='page';d.innerHTML=`<div class="base pg${p}"></div><div class="strips"></div><svg viewBox="0 0 ${W} ${HH}"></svg>`;$('pages').appendChild(d);PG[p]={el:d,svg:d.querySelector('svg'),strips:d.querySelector('.strips')}}
+let co=new Set((store.get('co')||'').split('').filter(c=>'CSAM'.includes(c))),mineOn=store.get('mine')!=='0';
 let part=store.get('part')||'M',S=[],cur=0,tempo=76,ign=true,zoom=innerWidth<700?220:100;
 function applyZoom(){$('pages').style.width=zoom+'%'}
 applyZoom();
@@ -103,16 +111,22 @@ $('zi').onclick=()=>{zoom=Math.min(320,zoom+30);applyZoom();setCur(cur)};
 $('zo').onclick=()=>{zoom=Math.max(100,zoom-30);applyZoom();setCur(cur)};
 const ME=document.createElementNS(NS,'g');
 function loadPart(p){
-  part=p;store.set('part',p);stopPlay();
+  window._wasPlaying=playing;part=p;store.set('part',p);stopPlay();
   document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b.dataset.p===p));
   for(let i=1;i<=7;i++){PG[i].strips.innerHTML='';PG[i].svg.innerHTML=''}
-  for(const [pg,top,x0,x1,y0,y1] of D.strips[p]){const w=x1-x0,hgt=y1-y0,s=document.createElement('div');s.className='strip pg'+pg;
-    s.style.cssText=`left:${x0/W*100}%;top:${y0/HH*100}%;width:${w/W*100}%;height:${hgt/HH*100}%;background-size:${W/w*100}% auto;background-position:${x0/(W-w)*100}% ${y0/(HH-hgt)*100}%`;PG[pg].strips.appendChild(s)}
+  const drawn=new Set();
+  for(const q of ['__ME__',...[...co].filter(c=>c!==p)]){const qq=q==='__ME__'?p:q;
+  for(const [pg,top,x0,x1,y0,y1] of D.strips[qq]){const key=pg+':'+top+':'+x0;if(drawn.has(key))continue;drawn.add(key);const w=x1-x0,hgt=y1-y0,s=document.createElement('div');s.className='strip pg'+pg+(q==='__ME__'?'':' co');
+    s.style.cssText=`left:${x0/W*100}%;top:${y0/HH*100}%;width:${w/W*100}%;height:${hgt/HH*100}%;background-size:${W/w*100}% auto;background-position:${x0/(W-w)*100}% ${y0/(HH-hgt)*100}%`;PG[pg].strips.appendChild(s)}}
+  paintChips();
   S=D.parts[p].map((e,i)=>({...e,i,st:'',live:'',el:[]}));
   S.forEach(s=>s.h.forEach(([pg,x,y])=>{const c=document.createElementNS(NS,'circle');c.setAttribute('cx',x);c.setAttribute('cy',y);c.setAttribute('r',17);c.setAttribute('class','hd');c.addEventListener('click',()=>jump(s.i));PG[pg].svg.appendChild(c);s.el.push(c)}));
   const ms=S.map(s=>measOf(s.i));$('seek').min=Math.min(...ms);$('seek').max=Math.max(...ms);
   cur=0;setCur(0)}
 document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>loadPart(b.dataset.p));
+function paintChips(){document.querySelectorAll('.chips button').forEach(b=>{const c=b.dataset.c,on=c===part?mineOn:co.has(c);b.classList.toggle('on',on);b.classList.toggle('mine',c===part);b.setAttribute('aria-pressed',on);b.title=c===part?'부르는 파트의 소리 켜기/끄기':''})}
+document.querySelectorAll('.chips button').forEach(b=>b.onclick=()=>{const c=b.dataset.c;if(c===part){mineOn=!mineOn;store.set('mine',mineOn?'1':'0');paintChips();if(playing)startPlay();return}co.has(c)?co.delete(c):co.add(c);store.set('co',[...co].join(''));const keep=cur;loadPart(part);setCur(keep);if(wasPlaying())startPlay()});
+function wasPlaying(){return window._wasPlaying}
 /* ---- cursor & state ---- */
 const measOf=i=>Math.floor(S[i].t/4+1e-6)+1;
 function paint(s){s.el.forEach(c=>{let k='hd';if(s.i===cur){k+=' t';if(s.live)k+=' '+s.live}else if(s.st)k+=' '+s.st;c.setAttribute('class',k)})}
@@ -206,10 +220,15 @@ let playing=false,timer,osc=[];
 function stopPlay(){playing=false;clearTimeout(timer);osc.forEach(o=>{try{o.stop()}catch(e){}});osc=[];$('play').classList.remove('on');$('play').textContent='▶ 듣기';$('pp').textContent='▶'}
 function startPlay(){stopPlay();if(!S.length)return;playing=true;$('play').classList.add('on');$('play').textContent='■ 듣기 멈춤';$('pp').textContent='⏸';
   const spb=60/tempo,t0=ac.currentTime+0.25,base=S[cur].t;S.forEach(s=>s._m=false);
-  S.slice(cur).forEach(s=>{const st=t0+(s.t-base)*spb,du=s.b*spb;const o=ac.createOscillator(),g=ac.createGain();o.type='triangle';o.frequency.value=440*2**((s.m-69)/12);
-    g.gain.setValueAtTime(0,st);g.gain.linearRampToValueAtTime(0.22,st+0.02);g.gain.setValueAtTime(0.22,st+Math.max(0.03,du-0.06));g.gain.linearRampToValueAtTime(0,st+du);o.connect(g);g.connect(ac.destination);o.start(st);o.stop(st+du+0.02);osc.push(o)});
+  const others=[...co].filter(c=>c!==part),n=others.length+(mineOn?1:0)||1,vol=Math.min(0.22,0.42/n);
+  const note=(m,st,du,type,v)=>{const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=440*2**((m-69)/12);
+    g.gain.setValueAtTime(0,st);g.gain.linearRampToValueAtTime(v,st+0.02);g.gain.setValueAtTime(v,st+Math.max(0.03,du-0.06));g.gain.linearRampToValueAtTime(0,st+du);o.connect(g);g.connect(ac.destination);o.start(st);o.stop(st+du+0.02);osc.push(o)};
+  if(mineOn)S.slice(cur).forEach(s=>note(s.m,t0+(s.t-base)*spb,s.b*spb,'triangle',vol*1.15));
+  const TY={C:'sine',S:'triangle',A:'sine',M:'triangle'};
+  for(const q of others)for(const e of D.parts[q]){if(e.t+e.b<=base)continue;const ts=Math.max(e.t,base);note(e.m,t0+(ts-base)*spb,(e.t+e.b-ts)*spb,TY[q],vol*0.85)}
   const tick=()=>{if(!playing)return;const beat=(ac.currentTime-t0)/spb+base;let j=cur;while(j+1<S.length&&S[j+1].t<=beat)j++;if(j!==cur){if(mode)for(let q=cur;q<j;q++)pass(q,!!S[q]._m);setCur(j)}
-    if(beat>S[S.length-1].t+S[S.length-1].b){stopPlay();return}timer=setTimeout(tick,40)};tick()}
+    if(beat>endBeat){stopPlay();return}timer=setTimeout(tick,40)};
+  const endBeat=Math.max(S[S.length-1].t+S[S.length-1].b,...others.map(q=>{const a=D.parts[q];return a[a.length-1].t+a[a.length-1].b}));tick()}
 $('play').onclick=async()=>{if(playing){stopPlay();return}setup();await ac.resume();startPlay()};
 loadPart(['C','S','A','M'].includes(part)?part:'M');
 if(window.self!==window.top)msg('Claude 화면 안에서는 실시간 마이크가 막혀 있어요. 받은 HTML을 브라우저에서 열거나, ‘📁 녹음’으로 녹음 파일을 분석할 수 있어요.');
